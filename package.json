@@ -1,0 +1,22 @@
+{
+  "name": "projectmanagement",
+  "version": "1.0.0",
+  "description": "a project management application for biginners",
+  "keywords": [
+    "udemy",
+    "course",
+    "backen",
+    "AP",
+    "creation"
+  ],
+  "license": "ISC",
+  "author": "vishwas chaudhary",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "dev": "node index.js"
+  },
+  "devDependencies": {
+    "prettier": "3.10.1"
+  }
+}
