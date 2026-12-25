@@ -6,7 +6,7 @@ import { Subtask } from "../models/subtask.models.js";
 import { ApiResponse } from "../utils/api-response.js";
 import { ApiError } from "../utils/api-error.js";
 import { asyncHandler } from "../utils/async-handler.js";
-import { AvailableTaskStatus } from "../utils/constants.js";
+import { AvailableTaskStatus, UserRolesEnum } from "../utils/constants.js";
 import mongoose from "mongoose";
 
 
@@ -216,22 +216,152 @@ const updateTask = asyncHandler(async (req, res) => {
 
 
 const deleteTask = asyncHandler(async (req, res) => {
+    const { taskId, projectId } = req.params;
 
+    if (!mongoose.isValidObjectId(taskId)) {
+        throw new ApiError(400, "Invalid task id");
+    }
+
+    if (projectId && !mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
+    const filter = projectId ? { _id: taskId, project: projectId } : { _id: taskId };
+    const deletedTask = await Task.findOneAndDelete(filter);
+
+    if (!deletedTask) {
+        throw new ApiError(404, "Task not found");
+    }
+
+    await Subtask.deleteMany({ task: deletedTask._id });
+
+    return res.status(200).json(new ApiResponse(200, deletedTask, "Task deleted successfully"));
 });
 
 
 const createSubTask = asyncHandler(async (req, res) => {
+    const { title } = req.body;
+    const { taskId, projectId } = req.params;
 
+    if (!mongoose.isValidObjectId(taskId)) {
+        throw new ApiError(400, "Invalid task id");
+    }
+
+    if (projectId && !mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
+    if (!title || typeof title !== "string" || !title.trim()) {
+        throw new ApiError(400, "Subtask title is required");
+    }
+
+    const taskFilter = projectId ? { _id: taskId, project: projectId } : { _id: taskId };
+    const task = await Task.findOne(taskFilter);
+
+    if (!task) {
+        throw new ApiError(404, "Task not found");
+    }
+
+    const subtask = await Subtask.create({
+        title: title.trim(),
+        task: task._id,
+        createdBy: req.user._id,
+    });
+
+    return res.status(201).json(new ApiResponse(201, subtask, "Subtask created successfully"));
 });
 
 
 const updateSubTask = asyncHandler(async (req, res) => {
+    const { title, isCompleted } = req.body;
+    const { subTaskId, projectId } = req.params;
 
+    if (!mongoose.isValidObjectId(subTaskId)) {
+        throw new ApiError(400, "Invalid subtask id");
+    }
+
+    if (projectId && !mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
+    const subtask = await Subtask.findById(subTaskId);
+
+    if (!subtask) {
+        throw new ApiError(404, "Subtask not found");
+    }
+
+    if (projectId) {
+        const parentTask = await Task.findOne({ _id: subtask.task, project: projectId });
+        if (!parentTask) {
+            throw new ApiError(404, "Subtask not found in this project");
+        }
+    }
+
+    const updateFields = {};
+
+    if (title !== undefined) {
+        if (req.user?.role === UserRolesEnum.MEMBER) {
+            throw new ApiError(403, "Members can only update subtask completion status");
+        }
+        if (typeof title !== "string" || !title.trim()) {
+            throw new ApiError(400, "Subtask title must be a non-empty string");
+        }
+        updateFields.title = title.trim();
+    }
+
+    if (isCompleted !== undefined) {
+        if (typeof isCompleted !== "boolean") {
+            throw new ApiError(400, "isCompleted must be a boolean");
+        }
+        updateFields.isCompleted = isCompleted;
+    }
+
+    if (Object.keys(updateFields).length === 0) {
+        throw new ApiError(400, "No valid fields provided for update");
+    }
+
+    const updatedSubtask = await Subtask.findByIdAndUpdate(
+        subTaskId,
+        {
+            $set: updateFields,
+        },
+        {
+            new: true,
+            runValidators: true,
+        }
+    );
+
+    return res.status(200).json(new ApiResponse(200, updatedSubtask, "Subtask updated successfully"));
 });
 
 
 const deleteSubTask = asyncHandler(async (req, res) => {
+    const { subTaskId, projectId } = req.params;
 
+    if (!mongoose.isValidObjectId(subTaskId)) {
+        throw new ApiError(400, "Invalid subtask id");
+    }
+
+    if (projectId && !mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
+    const subtask = await Subtask.findById(subTaskId);
+
+    if (!subtask) {
+        throw new ApiError(404, "Subtask not found");
+    }
+
+    if (projectId) {
+        const parentTask = await Task.findOne({ _id: subtask.task, project: projectId });
+        if (!parentTask) {
+            throw new ApiError(404, "Subtask not found in this project");
+        }
+    }
+
+    const deletedSubtask = await Subtask.findByIdAndDelete(subTaskId);
+
+    return res.status(200).json(new ApiResponse(200, deletedSubtask, "Subtask deleted successfully"));
 });
 
 export { getTasks, createTask, getTaskById, updateTask, deleteTask, createSubTask, updateSubTask, deleteSubTask };
