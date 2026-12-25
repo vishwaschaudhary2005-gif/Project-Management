@@ -32,8 +32,9 @@
     "express": "^5.3.0",
     "express-validator": "^7.3.2",
     "jsonwebtoken": "^9.0.3",
-    "mailgen": "^2.0.36",
+    "mailgen": "^2.0.38",
     "mongoose": "^9.13.1",
+    "multer": "^2.5.0",
     "nodemailer": "^10.6.2"
   },
   "allowScripts": {

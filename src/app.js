@@ -27,7 +27,10 @@ import healthCheckRouter from "./routes/healthcheck.routes.js";
 app.use("/api/v1/healthcheck", healthCheckRouter); //This is called mounting a router.It means every route defined inside healthCheckRouter will start with:/api/v1/healthcheck
 
 import authRouter from "./routes/auth.routes.js";
-app.use("/api/v1/auth", authRouter);
+app.use("/api/v1/auth", authRouter); //control transfer to auth router
+
+import projectRouter from "./routes/project.routes.js"; 
+app.use("/api/v1/projects", projectRouter); //control transfer to project router
  
 app.get("/", (req, res) => {
    res.send("hello world");
