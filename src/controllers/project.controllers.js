@@ -69,6 +69,11 @@ const getProjects = asyncHandler(async (req, res) => {
 // this function is to fetch (retrieve) a specific project from the database using its unique Project ID.
 const getProjectById = asyncHandler(async (req, res) => {
     const { projectId } = req.params;
+
+    if (!mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
     const project = await Project.findById(projectId);
 
     if (!project) {
@@ -83,20 +88,37 @@ const getProjectById = asyncHandler(async (req, res) => {
 const createProject = asyncHandler(async (req, res) => {
     const { name, description } = req.body;
 
-    const project = await Project.create({
-        name,
-        description,
-        createdBy: new mongoose.Types.ObjectId(req.user._id),
-    });
+    const session = await mongoose.startSession();
+    try {
+        session.startTransaction();
+        const project = await Project.create({
+            name,
+            description,
+            createdBy: new mongoose.Types.ObjectId(req.user._id),
+        }, { session });
 
-    await ProjectMember.create({
-        user: new mongoose.Types.ObjectId(req.user._id),
-        project: new mongoose.Types.ObjectId(project._id),
-        role: UserRolesEnum.ADMIN
-    });
+        await ProjectMember.create({
+            user: new mongoose.Types.ObjectId(req.user._id),
+            project: new mongoose.Types.ObjectId(project._id),
+            role: UserRolesEnum.ADMIN
+        }, { session });
 
-    return res.status(201).json(new ApiResponse(201, project, "Project created successfully"));
+        await session.commitTransaction();
 
+        return res.status(201).json(new ApiResponse(201, project, "Project created successfully"));
+    }
+    catch (error) {
+        await session.abortTransaction();
+
+        if (error.code === 11000) {//unique: true is not a Mongoose validator. It creates a MongoDB unique index. If someone creates a project with an existing name, MongoDB returns a duplicate key error (E11000).
+            throw new ApiError(409, "Project name already exists");
+        }
+
+        throw error;
+
+    } finally {
+        await session.endSession();
+    }
 });
 
 //This function updates an existing project's name and description using its projectId.
@@ -104,14 +126,18 @@ const updateProject = asyncHandler(async (req, res) => {
     const { name, description } = req.body;
     const { projectId } = req.params; //Contains values from URL parameters
 
+    if (!mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
     const project = await Project.findByIdAndUpdate(
         projectId, {
         name,
         description
     },
         {
-            new: true //It returns the document AFTER the update.
-            //runValidators: true
+            new: true, //It returns the document AFTER the update.
+            runValidators: true
         }
     );
 
@@ -126,6 +152,10 @@ const updateProject = asyncHandler(async (req, res) => {
 const deleteProject = asyncHandler(async (req, res) => {
     const { projectId } = req.params;
 
+    if (!mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
     // const project = await Project.findByIdAndDelete(projectId) //When you know document ID
 
     // if(!project){
@@ -134,50 +164,75 @@ const deleteProject = asyncHandler(async (req, res) => {
 
     // await ProjectMember.deleteMany({project: projectId});
 
-    const project = await Project.findById(projectId);
+    //use transaction to delete all information related to project completely ,if we deleted project . it help in particular sitution if any one of related information is not delete due to database error then it rollback all other deleted info and give error.
 
-    if (!project) {
-        throw new ApiError(404, "Project not found");
+    const session = await mongoose.startSession();
+    try {
+        session.startTransaction();
+
+        const project = await Project.findById(projectId).session(session);
+
+        if (!project) {
+            throw new ApiError(404, "Project not found");
+        }
+
+        // Find all tasks belonging to this project
+        const tasks = await Task.find({
+            project: projectId
+        }).select("_id").session(session);
+
+        // Extract all task IDs
+        const taskIds = tasks.map(task => task._id);
+
+        // Delete all subtasks belonging to these tasks
+        await Subtask.deleteMany(
+            { task: { $in: taskIds } },
+            { session }
+        );
+
+        // Delete all tasks belonging to this project
+        await Task.deleteMany(
+            { project: projectId },
+            { session }
+        );
+
+        // Delete all project members
+        await ProjectMember.deleteMany(
+            { project: projectId },
+            { session }
+        );
+
+        // Delete all project notes
+        await ProjectNote.deleteMany(
+            { project: projectId },
+            { session }
+        );
+
+        // Finally delete the project
+        await Project.findByIdAndDelete(projectId, { session });
+
+        await session.commitTransaction();
+
+        return res.status(200).json(new ApiResponse(200, project, "Project deleted sucessfully"));
     }
-
-    // Find all tasks belonging to this project
-    const tasks = await Task.find({
-        project: projectId
-    }).select("_id");
-
-    // Extract all task IDs
-    const taskIds = tasks.map(task => task._id);
-
-    // Delete all subtasks belonging to these tasks
-    await Subtask.deleteMany({
-        task: { $in: taskIds }
-    });
-
-    // Delete all tasks belonging to this project
-    await Task.deleteMany({
-        project: projectId
-    });
-
-    // Delete all project members
-    await ProjectMember.deleteMany({
-        project: projectId
-    });
-
-    // Delete all project notes
-    await ProjectNote.deleteMany({
-        project: projectId
-    });
-
-    // Finally delete the project
-    await Project.findByIdAndDelete(projectId);
-
-    return res.status(200).json(new ApiResponse(200, project, "Project deleted sucessfully"))
+    catch (error) {
+        await session.abortTransaction();
+        throw new ApiError(500, error.message || "Internal server error");
+    }
+    finally {
+        await session.endSession();
+    }
 });
 
 //this function is to add a user to an existing project by using their email address and assign them a role.
 const addMembersToProject = asyncHandler(async (req, res) => {
     const { email, role } = req.body;
     const { projectId } = req.params;
+
+    if (!mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
     const user = await User.findOne({ email });
 
     if (!user) {
@@ -207,6 +262,11 @@ const addMembersToProject = asyncHandler(async (req, res) => {
 // this function is to fetch all members of a particular project along with their user details and assigned roles.
 const getProjectMembers = asyncHandler(async (req, res) => {
     const { projectId } = req.params;
+
+    if (!mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
     const project = await Project.findById(projectId);
 
     if (!project) {
@@ -269,6 +329,10 @@ const updateMemberRole = asyncHandler(async (req, res) => {
     const { projectId, userId } = req.params
     const { newRole } = req.body
 
+    if (!mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
     if (!AvailableUserRoles.includes(newRole)) {
         throw new ApiError(400, "Invailed Role")
     }
@@ -315,6 +379,10 @@ const updateMemberRole = asyncHandler(async (req, res) => {
 //this is used to remove a particular user from a particular project without deleting their actual user account or deleting the project.
 const deleteMember = asyncHandler(async (req, res) => {
     const { projectId, userId } = req.params
+
+    if (!mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
 
     // const projectMember = await ProjectMember.findOne({ //findOne is used When you know other fields and Multiple conditions is allowed
     //         user: new mongoose.Types.ObjectId(userId),
