@@ -14,6 +14,10 @@ import mongoose from "mongoose";
 const getTasks = asyncHandler(async (req, res) => {
     const { projectId } = req.params;
 
+    if (!mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
     const project = await Project.findById(projectId);
 
     if (!project) {
@@ -24,7 +28,7 @@ const getTasks = asyncHandler(async (req, res) => {
         project: new mongoose.Types.ObjectId(projectId)
     }).populate("assignedTo", "avatar username fullName");
 
-    return res.status(201).json(new ApiResponse(201, tasks, "Tasks fetched successfully"));
+    return res.status(200).json(new ApiResponse(200, tasks, "Tasks fetched successfully"));
 
 });
 
@@ -32,6 +36,10 @@ const getTasks = asyncHandler(async (req, res) => {
 const createTask = asyncHandler(async (req, res) => {
     const { title, description, assignedTo, status } = req.body;
     const { projectId } = req.params;
+
+    if (!mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
 
     const project = await Project.findById(projectId);
 
@@ -50,8 +58,27 @@ const createTask = asyncHandler(async (req, res) => {
         }
     });
 
+    if (assignedTo) {
+        if (!mongoose.isValidObjectId(assignedTo)) {
+            throw new ApiError(400, "Invalid assigned user id");
+        }
+
+        const isProjectMember = await ProjectMember.findOne({
+            project: projectId,
+            user: assignedTo
+        });
+
+        if (!isProjectMember) {
+            throw new ApiError(400, "User is not a member of this project");
+        }
+    }
+
+    if (status && !AvailableTaskStatus.includes(status)) {
+        throw new ApiError(400, "Invalid task status");
+    }
+
     const task = await Task.create({
-        title,
+        title: title.trim(), //ensure that the title has no leading or trailing spaces.
         description,
         project: new mongoose.Types.ObjectId(projectId),
         assignedTo: assignedTo ? new mongoose.Types.ObjectId(assignedTo) : undefined,
@@ -66,13 +93,25 @@ const createTask = asyncHandler(async (req, res) => {
 
 //The purpose of the getTaskById function is to fetch a particular task using its Task ID and retrieve additional information about the assigned user and its subtasks, including the users who created those subtasks.
 const getTaskById = asyncHandler(async (req, res) => {
-    const { taskId } = req.params;
+    const { taskId, projectId } = req.params;
+
+    if (!mongoose.isValidObjectId(taskId)) {
+        throw new ApiError(400, "Invalid task id");
+    }
+
+    if (projectId && !mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
+    const taskFilter = projectId ? {
+        _id: new mongoose.Types.ObjectId(taskId), //MongoDB treats a string and an ObjectId as different data types, even if they contain identical characters.Therefore, $match doesn't find the document.
+        project: new mongoose.Types.ObjectId(projectId),
+    }
+        : { _id: new mongoose.Types.ObjectId(taskId) };
 
     const task = await Task.aggregate([
         {
-            $match: {
-                _id: new mongoose.Types.ObjectId(taskId) //Find one task using its _id.
-            }
+            $match: taskFilter
         },
         {
             $lookup: { //Find the assigned user from this task.
@@ -107,7 +146,7 @@ const getTaskById = asyncHandler(async (req, res) => {
                             as: "createdBy",
                             pipeline: [
                                 {
-                                    $project: { ////Select only _id, avatar, username, and fullName of that user
+                                    $project: { //Select only _id, avatar, username, and fullName of that user
                                         _id: 1,
                                         avatar: 1,
                                         username: 1,
@@ -142,25 +181,31 @@ const getTaskById = asyncHandler(async (req, res) => {
     return res.status(200).json(new ApiResponse(200, task[0], "Task fetched successfully"));
 });
 
-
+//The main purpose of your updateTask function is to modify the details of an existing task in your Project
 const updateTask = asyncHandler(async (req, res) => {
     const { title, description, status, assignedTo } = req.body;
-    const { taskId } = req.params;
+    const { taskId, projectId } = req.params;
 
     if (!mongoose.isValidObjectId(taskId)) {
-        throw new ApiError(400, "invalid task id");
+        throw new ApiError(400, "Invalid task id");
     }
 
-    const task = await Task.findById(taskId);
+    if (projectId && !mongoose.isValidObjectId(projectId)) {
+        throw new ApiError(400, "Invalid project id");
+    }
+
+    const filter = projectId ? { _id: taskId, project: projectId } : { _id: taskId };
+
+    const task = await Task.findOne(filter);
 
     if (!task) {
-        throw new ApiError(404, "task not found");
+        throw new ApiError(404, "Task not found");
     }
 
     const updateFields = {};
 
-    if (title !== undefined) {
-        updateFields.title = title;
+    if (title !== undefined) { //Add title if provided
+        updateFields.title = title; //updateFields: { title = updated title for task }
     }
 
     if (description !== undefined) {
@@ -168,9 +213,6 @@ const updateTask = asyncHandler(async (req, res) => {
     }
 
     if (status !== undefined) {
-        if (!AvailableTaskStatus.includes(status)) {
-            throw new ApiError(400, "invalid task status");
-        }
         updateFields.status = status;
     }
 
@@ -180,7 +222,7 @@ const updateTask = asyncHandler(async (req, res) => {
         }
         else {
             if (!mongoose.isValidObjectId(assignedTo)) {
-                throw new ApiError(400, "invalid assigned user Id");
+                throw new ApiError(400, "Invalid assigned user Id");
             }
 
             const isProjectMember = await ProjectMember.findOne({
@@ -189,7 +231,7 @@ const updateTask = asyncHandler(async (req, res) => {
             })
 
             if (!isProjectMember) {
-                throw new ApiError(400, "user is not the member of this project");
+                throw new ApiError(400, "User is not the member of this project");
             }
 
             updateFields.assignedTo = assignedTo;
@@ -197,11 +239,11 @@ const updateTask = asyncHandler(async (req, res) => {
     }
 
     if (Object.keys(updateFields).length === 0) {
-        throw new ApiError(400, "no field is provide for update")
+        throw new ApiError(400, "No field is provide for update")
     }
 
     const updatedTask = await Task.findByIdAndUpdate(
-        taskId,
+        task._id,
         {
             $set: updateFields
         },
@@ -210,11 +252,11 @@ const updateTask = asyncHandler(async (req, res) => {
             runValidators: true
         }
     )
-    return res.status(200).json(new ApiResponse(200, updatedTask, "task updated successfully"));
+    return res.status(200).json(new ApiResponse(200, updatedTask, "Task updated successfully"));
 
 });
 
-
+//The main purpose of the deleteTask function is to permanently delete a task from a particular project, along with all its associated subtasks, from the MongoDB database.
 const deleteTask = asyncHandler(async (req, res) => {
     const { taskId, projectId } = req.params;
 
@@ -227,18 +269,34 @@ const deleteTask = asyncHandler(async (req, res) => {
     }
 
     const filter = projectId ? { _id: taskId, project: projectId } : { _id: taskId };
-    const deletedTask = await Task.findOneAndDelete(filter);
 
-    if (!deletedTask) {
-        throw new ApiError(404, "Task not found");
+    const session = await mongoose.startSession();
+    try {
+        session.startTransaction();
+        const task = await Task.findOne(filter).session(session);
+
+        if (!task) {
+            throw new ApiError(404, "Task not found");
+        }
+
+        await Subtask.deleteMany({ task: task._id }, { session });
+
+        await Task.findOneAndDelete(filter, { session });
+
+        await session.commitTransaction();
+
+        return res.status(200).json(new ApiResponse(200, task, "Task deleted successfully"));
     }
-
-    await Subtask.deleteMany({ task: deletedTask._id });
-
-    return res.status(200).json(new ApiResponse(200, deletedTask, "Task deleted successfully"));
+    catch (error) {
+        await session.abortTransaction();
+        throw error;
+    }
+    finally {
+        await session.endSession();
+    }
 });
 
-
+// The purpose of your createSubTask controller function is to create a new subtask inside an existing task and associate it with the logged-in user who created it.
 const createSubTask = asyncHandler(async (req, res) => {
     const { title } = req.body;
     const { taskId, projectId } = req.params;
@@ -247,11 +305,11 @@ const createSubTask = asyncHandler(async (req, res) => {
         throw new ApiError(400, "Invalid task id");
     }
 
-    if (projectId && !mongoose.isValidObjectId(projectId)) {
+    if (projectId && !mongoose.isValidObjectId(projectId)) {//this condition only right if projectId is provided by user and is valid.
         throw new ApiError(400, "Invalid project id");
     }
 
-    if (!title || typeof title !== "string" || !title.trim()) {
+    if (!title || typeof title !== "string" || !title.trim()) { //It gives the user a clear error before Mongoose validation runs. it is optional
         throw new ApiError(400, "Subtask title is required");
     }
 
@@ -263,7 +321,7 @@ const createSubTask = asyncHandler(async (req, res) => {
     }
 
     const subtask = await Subtask.create({
-        title: title.trim(),
+        title,
         task: task._id,
         createdBy: req.user._id,
     });
@@ -271,20 +329,25 @@ const createSubTask = asyncHandler(async (req, res) => {
     return res.status(201).json(new ApiResponse(201, subtask, "Subtask created successfully"));
 });
 
-
+//Update an existing subtask's title or completion status while ensuring that the subtask belongs to the specified task and project.
 const updateSubTask = asyncHandler(async (req, res) => {
     const { title, isCompleted } = req.body;
-    const { subTaskId, projectId } = req.params;
+    const { subTaskId, taskId, projectId } = req.params;
 
     if (!mongoose.isValidObjectId(subTaskId)) {
         throw new ApiError(400, "Invalid subtask id");
+    }
+
+    if (taskId && !mongoose.isValidObjectId(taskId)) {
+        throw new ApiError(400, "Invalid task id");
     }
 
     if (projectId && !mongoose.isValidObjectId(projectId)) {
         throw new ApiError(400, "Invalid project id");
     }
 
-    const subtask = await Subtask.findById(subTaskId);
+    const filter = taskId ? { _id: subTaskId, task: taskId } : { _id: subTaskId };
+    const subtask = await Subtask.findOne(filter);
 
     if (!subtask) {
         throw new ApiError(404, "Subtask not found");
@@ -321,7 +384,7 @@ const updateSubTask = asyncHandler(async (req, res) => {
     }
 
     const updatedSubtask = await Subtask.findByIdAndUpdate(
-        subTaskId,
+        subtask._id,
         {
             $set: updateFields,
         },
@@ -334,19 +397,24 @@ const updateSubTask = asyncHandler(async (req, res) => {
     return res.status(200).json(new ApiResponse(200, updatedSubtask, "Subtask updated successfully"));
 });
 
-
+//Delete an existing subtask after verifying that it belongs to the specified task and project.
 const deleteSubTask = asyncHandler(async (req, res) => {
-    const { subTaskId, projectId } = req.params;
+    const { subTaskId, taskId, projectId } = req.params;
 
     if (!mongoose.isValidObjectId(subTaskId)) {
         throw new ApiError(400, "Invalid subtask id");
+    }
+
+    if (taskId && !mongoose.isValidObjectId(taskId)) {
+        throw new ApiError(400, "Invalid task id");
     }
 
     if (projectId && !mongoose.isValidObjectId(projectId)) {
         throw new ApiError(400, "Invalid project id");
     }
 
-    const subtask = await Subtask.findById(subTaskId);
+    const filter = taskId ? { _id: subTaskId, task: taskId } : { _id: subTaskId };
+    const subtask = await Subtask.findOne(filter);
 
     if (!subtask) {
         throw new ApiError(404, "Subtask not found");
@@ -359,7 +427,7 @@ const deleteSubTask = asyncHandler(async (req, res) => {
         }
     }
 
-    const deletedSubtask = await Subtask.findByIdAndDelete(subTaskId);
+    const deletedSubtask = await Subtask.findByIdAndDelete(subtask._id);
 
     return res.status(200).json(new ApiResponse(200, deletedSubtask, "Subtask deleted successfully"));
 });

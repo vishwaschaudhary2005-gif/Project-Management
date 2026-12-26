@@ -1,6 +1,7 @@
-//his file defines the validation rules for user registration.
-import { body } from 'express-validator';
-import { AvailableUserRoles } from '../utils/constants.js';
+//his file defines the validation rules for user mean what type of data should be sent by user to the server.
+import { body, param } from 'express-validator';
+import { AvailableTaskStatus, AvailableUserRoles } from '../utils/constants.js';
+
 
 const userRegisterValidator = () => {
     return [
@@ -102,4 +103,111 @@ const addMemberToProjectValidator = () => {
     ]
 }
 
-export { userRegisterValidator, userLoginValidator, userForgotPasswordValidator, userResetForgotPasswordValidator, userChangeCurrentPasswordValidator, createProjectValidator, addMemberToProjectValidator }; 
+const projectIdParamValidator = () => {
+    return [
+        param("projectId")
+            .isMongoId()
+            .withMessage("Invalid project id")
+    ];
+};
+
+const taskIdParamValidator = () => {
+    return [
+        param("taskId")
+            .isMongoId()
+            .withMessage("Invalid task id")
+    ];
+};
+
+const subTaskIdParamValidator = () => {
+    return [
+        param("subTaskId")
+            .isMongoId()
+            .withMessage("Invalid subtask id")
+    ];
+};
+
+const createTaskValidator = () => {
+    return [
+        body("title")
+            .trim()
+            .notEmpty()
+            .withMessage("Title is required"),
+        body("description")
+            .optional()
+            .isString()
+            .withMessage("Description must be a string")
+            .trim(),
+        body("assignedTo")
+            .optional({ values: "falsy" })
+            .isMongoId()
+            .withMessage("Invalid assigned user id"),
+        body("status")
+            .optional()
+            .isIn(AvailableTaskStatus)
+            .withMessage("Invalid task status")
+    ];
+};
+
+const updateTaskValidator = () => {
+    return [
+        body("title")
+            .optional()
+            .trim()
+            .notEmpty()
+            .withMessage("Title cannot be empty"),
+        body("description")
+            .optional()
+            .isString()
+            .withMessage("Description must be a string")
+            .trim(),
+        body("assignedTo")
+            .optional({ nullable: true, values: "falsy" })
+            .isMongoId()
+            .withMessage("Invalid assigned user id"),
+        body("status")
+            .optional()
+            .isIn(AvailableTaskStatus)
+            .withMessage("Invalid task status")
+    ];
+};
+
+const createSubTaskValidator = () => {
+    return [
+        body("title")
+            .trim()
+            .notEmpty()
+            .withMessage("Title is required")
+    ];
+};
+
+const updateSubTaskValidator = () => {
+    return [
+        body("title")
+            .optional()
+            .trim()
+            .notEmpty()
+            .withMessage("Title cannot be empty"),
+        body("isCompleted")
+            .optional()
+            .isBoolean({ strict: true })
+            .withMessage("isCompleted must be a boolean")
+    ];
+};
+
+export {
+    userRegisterValidator,
+    userLoginValidator,
+    userForgotPasswordValidator,
+    userResetForgotPasswordValidator,
+    userChangeCurrentPasswordValidator,
+    createProjectValidator,
+    addMemberToProjectValidator,
+    projectIdParamValidator,
+    taskIdParamValidator,
+    subTaskIdParamValidator,
+    createTaskValidator,
+    updateTaskValidator,
+    createSubTaskValidator,
+    updateSubTaskValidator,
+};
